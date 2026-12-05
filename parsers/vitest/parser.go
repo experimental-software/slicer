@@ -47,7 +47,10 @@ func (l *collectingErrorListener) SyntaxError(_ antlr.Recognizer, _ interface{},
 }
 
 // ParseSpecFile reads a Vitest spec/test file and converts its
-// describe/it/test/beforeEach/beforeAll structure into GherkinDocuments. It
+// describe/it/test/beforeEach/beforeAll structure into GherkinDocuments: each
+// top-level describe becomes a Feature, nested describes become Rules. Unless
+// relaxed is set, the first structure violation aborts with an error and no
+// documents; in relaxed mode offending elements are skipped. It
 // uses an ANTLR-generated parser (see parsers/vitest/antlr/SpecGrammar.g4)
 // driving a small tree visitor that emits a *frame tree, which the emitter
 // turns into GherkinDocuments.
@@ -72,10 +75,16 @@ func ParseSpecFile(path string, relaxed bool) ([]*messages.GherkinDocument, erro
 	tree := parser.Program()
 
 	visitor := &specVisitor{
+		path:        path,
 		tokens:      tokens,
+		tags:        newTagResolver(tokens),
 		relaxedMode: relaxed,
 	}
 	visitor.visitProgram(tree)
+	if visitor.err != nil {
+		// A structure violation in strict mode: no documents at all.
+		return nil, visitor.err
+	}
 
 	var docs []*messages.GherkinDocument
 	emitAll(visitor, path, &docs)

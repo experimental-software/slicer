@@ -38,6 +38,13 @@ if ($expected -eq $actual) {
 slicer rev --parser <jasmine|vitest> --source <path> --target <path> [--relaxed]
 ```
 
+#### Vitest mapping
+
+- Each top-level `describe` becomes a Feature, a nested `describe` becomes a Rule, `test`/`it` becomes a Scenario.
+- `{ tags: [...] }` on a `describe`, nested `describe` or `test`/`it` becomes the tags of the Feature, Rule or Scenario (a `const` array declared in the same file is also accepted).
+- `// Given|When|Then|And|But ...` comments become steps; `Given` comments in `beforeEach`/`beforeAll` become a Background.
+- A `test`/`it` outside any `describe`, a `describe` nested more than two levels deep and unresolvable tags are not allowed. Without `--relaxed`, the run aborts with an error (`<file>:<line>: <reason>`); with `--relaxed`, the offending element is skipped. `--relaxed` additionally keeps tests without step comments and `test.todo` as step-less scenarios.
+
 ## Development
 
 ### Dependencies

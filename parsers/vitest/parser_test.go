@@ -1,439 +1,1132 @@
+// Copyright (C) 2026 Jan Mewes
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 package vitest
 
 import (
-	"strings"
 	"testing"
 
 	messages "github.com/cucumber/messages/go/v28"
+	"github.com/jmewes/slicer/core"
 )
 
-func TestParseSpecFile_simple(t *testing.T) {
-	// Given a test file with a top-level "test" call and no enclosing "describe"
-	specPath := "testdata/simple.test.ts"
+const expectedTopLevelDescribe = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedMultipleTopLevelDescribes1 = `Feature: Addition
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedMultipleTopLevelDescribes2 = `Feature: Subtraction
+
+  Scenario: subtracts two numbers
+    Given two numbers, 7 and 2.
+    When the second number is subtracted from the first.
+    Then the result is 5.
+
+`
+
+const expectedFeatureTags = `@Multiplication @Arithmetic
+Feature: Multiplying two numbers
+
+  Scenario: returns their product
+    Given two numbers, 4 and 3.
+    When the numbers are multiplied.
+    Then the result is 12.
+
+`
+
+const expectedTagsWithAtSign = `@Addition @Arithmetic
+Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedTagsThirdArgument = `@Addition
+Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedTagsConstVariable = `@Multiplication
+Feature: Multiplying two numbers
+
+  Scenario: returns their product
+    Given two numbers, 4 and 3.
+    When the numbers are multiplied.
+    Then the result is 12.
+
+`
+
+const expectedTagsShorthand = `@Multiplication
+Feature: Multiplying two numbers
+
+  Scenario: returns their product
+    Given two numbers, 4 and 3.
+    When the numbers are multiplied.
+    Then the result is 12.
+
+`
+
+const expectedRule = `Feature: Math
+
+  Rule: Numbers subtracted
+
+    Scenario: returns their difference
+      Given two numbers, 7 and 2.
+      When the second number is subtracted from the first.
+      Then the result is 5.
+
+`
+
+const expectedRuleTags = `Feature: Math
+
+  @NumbersAdded
+  Rule: two numbers are added
+
+    Scenario: returns their sum
+      Given two numbers, 6 and 4.
+      When the numbers are added.
+      Then the result is 10.
+
+`
+
+const expectedScenarioTags = `Feature: Math
+
+  @Smoke
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedTestsAndRules = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+  Rule: Numbers subtracted
+
+    Scenario: returns their difference
+      Given two numbers, 7 and 2.
+      When the second number is subtracted from the first.
+      Then the result is 5.
+
+`
+
+const expectedFeatureBackground = `Feature: Math
+
+  Background:
+    Given a base value of 10.
+
+  Scenario: adds to the base value
+    When 5 is added to the base value.
+    Then the result is 15.
+
+`
+
+const expectedFeatureBackgroundAll = `Feature: Math
+
+  Background:
+    Given a base value of 10.
+
+  Scenario: adds to the base value
+    When 5 is added to the base value.
+    Then the result is 15.
+
+`
+
+const expectedRuleBackground = `Feature: Math
+
+  Rule: Numbers subtracted
+
+    Background:
+      Given a base value of 10.
+
+    Scenario: subtracts from the base value
+      When 4 is subtracted from the base value.
+      Then the result is 6.
+
+`
+
+const expectedFileBackground1 = `Feature: Addition
+
+  Background:
+    Given a base value of 10.
+
+  Scenario: adds to the base value
+    When 5 is added to the base value.
+    Then the result is 15.
+
+`
+
+const expectedFileBackground2 = `Feature: Subtraction
+
+  Background:
+    Given a base value of 10.
+    And the base value is positive.
+
+  Scenario: subtracts from the base value
+    When 4 is subtracted from the base value.
+    Then the result is 6.
+
+`
+
+const expectedModifiers1 = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+  Scenario: divides two numbers
+    Given two numbers, 20 and 5.
+    When the first number is divided by the second.
+    Then the result is 4.
+
+`
+
+const expectedModifiers2 = `Feature: Division
+
+  Scenario: divides by zero
+    Given the numbers 10 and 0.
+    When the first number is divided by the second.
+    Then the result is infinity.
+
+`
+
+const expectedEachAndFor = `Feature: Math
+
+  Scenario: adds %i and %i to get %i
+    Given the numbers a and b.
+    When the numbers are added.
+    Then the result is expected.
+
+  Scenario: multiplies %i and %i to get %i
+    Given the numbers a and b.
+    When the numbers are multiplied.
+    Then the result is expected.
+
+`
+
+const expectedAsyncCallbacks = `Feature: Math
+
+  Scenario: adds two numbers asynchronously
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+  Scenario: subtracts two numbers with a function
+    Given two numbers, 7 and 2.
+    When the second number is subtracted from the first.
+    Then the result is 5.
+
+`
+
+const expectedTimeoutArgument = `Feature: Math
+
+  Scenario: multiplies numbers within the time limit
+    Given two numbers, 4 and 3.
+    When the numbers are multiplied.
+    Then the result is 12.
+
+`
+
+const expectedTodoRelaxed = `Feature: Math
+
+  Scenario: calculates the square root of negative numbers
+
+`
+
+const expectedNoStepsRelaxed = `Feature: Math
+
+  Scenario: adds two numbers
+
+`
+
+const expectedShouldPrefix = `Feature: Math
+
+  Scenario: add two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedNoEnclosingDescribeRelaxed = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedTooDeepDescribeRelaxed = `Feature: Math
+
+  Rule: Numbers added
+
+    Scenario: adds two numbers
+      Given two numbers, 4 and 1.
+      When the numbers are added.
+      Then the result is 5.
+
+`
+
+const expectedUnresolvableDescribeTagsRelaxed = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+const expectedUnresolvableTestTagsRelaxed = `Feature: Math
+
+  Scenario: subtracts two numbers
+    Given two numbers, 7 and 2.
+    When the second number is subtracted from the first.
+    Then the result is 5.
+
+`
+
+const expectedSyntaxError = `Feature: Math
+
+  Scenario: adds two numbers
+    Given two numbers, 2 and 3.
+    When the numbers are added.
+    Then the result is 5.
+
+`
+
+func TestParseSpecFile_top_level_describe(t *testing.T) {
+	// Given a test file with a top-level describe "Math" containing one test
+	specPath := "testdata/top_level_describe.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then a single implicit Feature named after the file is produced
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if doc.Feature.Name != "Simple" {
-		t.Errorf("Expected Feature name 'Simple', got '%s'", doc.Feature.Name)
-	}
+	// Then a single feature "Math" with one scenario is produced
+	assertDocuments(t, docs, expectedTopLevelDescribe)
 
-	// And the "test" call is mapped to a single Scenario with three steps
-	var scenarios []*messages.Scenario
-	for _, c := range doc.Feature.Children {
-		if c.Scenario != nil {
-			scenarios = append(scenarios, c.Scenario)
-		}
-	}
-	if len(scenarios) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(scenarios))
-	}
-	if scenarios[0].Name != "adding two numbers" {
-		t.Errorf("Expected scenario name 'adding two numbers', got '%s'", scenarios[0].Name)
-	}
-	if len(scenarios[0].Steps) != 3 {
-		t.Errorf("Expected 3 steps, got %d", len(scenarios[0].Steps))
-	}
+	// And the document URI is derived from the file path and the describe name
+	assertURI(t, docs[0], "testdata/top-level-describe/math")
 }
 
-func TestParseSpecFile_alias_it(t *testing.T) {
-	// Given a test file that uses "it" instead of "test"
-	specPath := "testdata/alias_it.test.ts"
+func TestParseSpecFile_top_level_describe_it(t *testing.T) {
+	// Given a test file with a top-level describe "Math" containing one test (using "it" instead of "test")
+	specPath := "testdata/top_level_describe_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then "it" behaves identically to "test", yielding one implicit Feature
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if doc.Feature.Name != "Alias it" {
-		t.Errorf("Expected Feature name 'Alias it', got '%s'", doc.Feature.Name)
-	}
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "subtracts numbers correctly" {
-		t.Errorf("Expected scenario name 'subtracts numbers correctly', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then a single feature "Math" with one scenario is produced
+	assertDocuments(t, docs, expectedTopLevelDescribe)
+
+	// And the document URI is derived from the file path and the describe name
+	assertURI(t, docs[0], "testdata/top-level-describe-it/math")
 }
 
-func TestParseSpecFile_describe(t *testing.T) {
-	// Given a test file with a "describe" block containing a single "test"
-	specPath := "testdata/describe.test.ts"
+func TestParseSpecFile_multiple_top_level_describes(t *testing.T) {
+	// Given a test file with the two top-level describes "Addition" and "Subtraction"
+	specPath := "testdata/multiple_top_level_describes.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the describe title becomes the Feature name
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if doc.Feature.Name != "Arithmetic operations" {
-		t.Errorf("Expected Feature name 'Arithmetic operations', got '%s'", doc.Feature.Name)
-	}
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "multiplies two positive numbers" {
-		t.Errorf("Expected scenario name 'multiplies two positive numbers', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then each top-level describe becomes its own feature
+	assertDocuments(t, docs, expectedMultipleTopLevelDescribes1, expectedMultipleTopLevelDescribes2)
 }
 
-func TestParseSpecFile_nested_describe(t *testing.T) {
-	// Given a test file with a "describe" block nested inside another "describe" block
-	specPath := "testdata/nested_describe.test.ts"
+func TestParseSpecFile_multiple_top_level_describes_it(t *testing.T) {
+	// Given a test file with the two top-level describes "Addition" and "Subtraction" (using "it" instead of "test")
+	specPath := "testdata/multiple_top_level_describes_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the childless outer describe is dropped and the inner one becomes the Feature
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if doc.Feature.Name != "Addition sub-module" {
-		t.Errorf("Expected Feature name 'Addition sub-module', got '%s'", doc.Feature.Name)
-	}
-
-	// And the URI contains both describe segments
-	if doc.Uri != "testdata/nested-describe/arithmetic-module/addition-sub-module" {
-		t.Errorf("Unexpected resource path: '%s'", doc.Uri)
-	}
+	// Then each top-level describe becomes its own feature
+	assertDocuments(t, docs, expectedMultipleTopLevelDescribes1, expectedMultipleTopLevelDescribes2)
 }
 
-func TestParseSpecFile_skip(t *testing.T) {
-	// Given a test file with a "test.skip" call
-	specPath := "testdata/skip.test.ts"
+func TestParseSpecFile_feature_tags(t *testing.T) {
+	// Given a top-level describe with the tags "Multiplication" and "Arithmetic"
+	specPath := "testdata/feature_tags.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the modifier is ignored and a normal Scenario is produced
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "division by zero produces infinity" {
-		t.Errorf("Expected scenario name 'division by zero produces infinity', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then both tags are placed on the feature
+	assertDocuments(t, docs, expectedFeatureTags)
 }
 
-func TestParseSpecFile_only(t *testing.T) {
-	// Given a test file with a "test.only" call
-	specPath := "testdata/only.test.ts"
+func TestParseSpecFile_feature_tags_it(t *testing.T) {
+	// Given a top-level describe with the tags "Multiplication" and "Arithmetic" (using "it" instead of "test")
+	specPath := "testdata/feature_tags_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the modifier is ignored and a normal Scenario is produced
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "divides two numbers" {
-		t.Errorf("Expected scenario name 'divides two numbers', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then both tags are placed on the feature
+	assertDocuments(t, docs, expectedFeatureTags)
 }
 
-func TestParseSpecFile_parameterized(t *testing.T) {
-	// Given a test file that uses "test.for([...])" with a data table
-	specPath := "testdata/parameterized.test.ts"
+func TestParseSpecFile_tags_with_at_sign(t *testing.T) {
+	// Given tags where one already starts with "@" and one does not
+	specPath := "testdata/tags_with_at_sign.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then a single Scenario is produced using the raw title string
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "adds %i and %i to get %i" {
-		t.Errorf("Expected scenario name 'adds %%i and %%i to get %%i', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then "@" is prepended only where it is missing
+	assertDocuments(t, docs, expectedTagsWithAtSign)
 }
 
-func TestParseSpecFile_before_after_each(t *testing.T) {
-	// Given a test file with a "beforeEach" containing a "Given" comment
-	// And an "afterEach" containing a "Then" comment
-	specPath := "testdata/before_after_each.test.ts"
+func TestParseSpecFile_tags_with_at_sign_it(t *testing.T) {
+	// Given tags where one already starts with "@" and one does not (using "it" instead of "test")
+	specPath := "testdata/tags_with_at_sign_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-
-	// Then the "Given" comment in "beforeEach" becomes a Background step
-	var background *messages.Background
-	var scenarios []*messages.Scenario
-	for _, c := range doc.Feature.Children {
-		if c.Background != nil {
-			background = c.Background
-		}
-		if c.Scenario != nil {
-			scenarios = append(scenarios, c.Scenario)
-		}
-	}
-	if background == nil || len(background.Steps) != 1 {
-		t.Fatalf("Expected a Background with 1 step, got %v", background)
-	}
-
-	// And the "Then" comment in "afterEach" appears nowhere in the output
-	for _, step := range background.Steps {
-		if strings.Contains(strings.ToLower(step.Text), "after test run") {
-			t.Errorf("Did not expect afterEach step text to leak into background: %q", step.Text)
-		}
-	}
-	if len(scenarios) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(scenarios))
-	}
+	// Then "@" is prepended only where it is missing
+	assertDocuments(t, docs, expectedTagsWithAtSign)
 }
 
-func TestParseSpecFile_before_after_all(t *testing.T) {
-	// Given a test file with a "beforeAll" containing a "Given" comment
-	// And an "afterAll" containing a "Then" comment
-	specPath := "testdata/before_after_all.test.ts"
+func TestParseSpecFile_tags_third_argument(t *testing.T) {
+	// Given a describe whose options object is the third argument and has another key
+	specPath := "testdata/tags_third_argument.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-
-	// Then the "Given" comment in "beforeAll" becomes a Background step
-	var background *messages.Background
-	for _, c := range doc.Feature.Children {
-		if c.Background != nil {
-			background = c.Background
-		}
-	}
-	if background == nil || len(background.Steps) != 1 {
-		t.Fatalf("Expected a Background with 1 step, got %v", background)
-	}
-
-	// And the "Then" comment in "afterAll" appears nowhere in the output
-	for _, step := range background.Steps {
-		if strings.Contains(strings.ToLower(step.Text), "clean up") {
-			t.Errorf("Did not expect afterAll step text to leak into background: %q", step.Text)
-		}
-	}
-
-	// And the derived Feature name capitalizes the underscore-separated file stem
-	if doc.Feature.Name != "Before after all" {
-		t.Errorf("Expected Feature name 'Before after all', got '%s'", doc.Feature.Name)
-	}
+	// Then the tag is used and the other key is ignored
+	assertDocuments(t, docs, expectedTagsThirdArgument)
 }
 
-func TestParseSpecFile_scoped_setup(t *testing.T) {
-	// Given a test file with a "beforeEach" inside a "describe" block
-	specPath := "testdata/scoped_setup.test.ts"
+func TestParseSpecFile_tags_third_argument_it(t *testing.T) {
+	// Given a describe whose options object is the third argument and has another key (using "it" instead of "test")
+	specPath := "testdata/tags_third_argument_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the Background is attached to that Feature only
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if doc.Feature.Name != "Scoped calculation context" {
-		t.Errorf("Expected Feature name 'Scoped calculation context', got '%s'", doc.Feature.Name)
-	}
-	var background *messages.Background
-	for _, c := range doc.Feature.Children {
-		if c.Background != nil {
-			background = c.Background
-		}
-	}
-	if background == nil || len(background.Steps) != 1 {
-		t.Fatalf("Expected a Background with 1 step, got %v", background)
-	}
+	// Then the tag is used and the other key is ignored
+	assertDocuments(t, docs, expectedTagsThirdArgument)
 }
 
-func TestParseSpecFile_async_await(t *testing.T) {
-	// Given a test file whose test callback is an "async" arrow function
-	specPath := "testdata/async_await.test.ts"
+func TestParseSpecFile_tags_const_variable(t *testing.T) {
+	// Given a describe whose tags are passed as a const variable declared in the same file
+	specPath := "testdata/tags_const_variable.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the "async" callback does not disturb parsing
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "adds numbers asynchronously" {
-		t.Errorf("Expected scenario name 'adds numbers asynchronously', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then the tags of the const array are placed on the feature
+	assertDocuments(t, docs, expectedTagsConstVariable)
 }
 
-func TestParseSpecFile_timeouts(t *testing.T) {
-	// Given a test file with a trailing numeric timeout argument
-	specPath := "testdata/timeouts.test.ts"
+func TestParseSpecFile_tags_const_variable_it(t *testing.T) {
+	// Given a describe whose tags are passed as a const variable declared in the same file (using "it" instead of "test")
+	specPath := "testdata/tags_const_variable_it.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then the trailing timeout argument does not disturb parsing
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	if doc.Feature.Children[0].Scenario.Name != "multiplies numbers within time limit" {
-		t.Errorf("Expected scenario name 'multiplies numbers within time limit', got '%s'", doc.Feature.Children[0].Scenario.Name)
-	}
+	// Then the tags of the const array are placed on the feature
+	assertDocuments(t, docs, expectedTagsConstVariable)
 }
 
-func TestParseSpecFile_todo_default(t *testing.T) {
-	// Given a test file with a "test.todo" call and no callback
-	specPath := "testdata/todo.test.ts"
-	// And relaxed mode is disabled
-	option := withRelaxedOption(false)
+func TestParseSpecFile_tags_shorthand(t *testing.T) {
+	// Given a describe with the shorthand options object "{ tags }" and a const named "tags"
+	specPath := "testdata/tags_shorthand.test.ts"
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath, option)
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then no Scenario is produced
-	if len(docs) != 0 {
-		t.Fatalf("Expected 0 GherkinDocuments, got %d", len(docs))
-	}
+	// Then the tags of the const array are placed on the feature
+	assertDocuments(t, docs, expectedTagsShorthand)
+}
+
+func TestParseSpecFile_tags_shorthand_it(t *testing.T) {
+	// Given a describe with the shorthand options object "{ tags }" and a const named "tags" (using "it" instead of "test")
+	specPath := "testdata/tags_shorthand_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the tags of the const array are placed on the feature
+	assertDocuments(t, docs, expectedTagsShorthand)
+}
+
+func TestParseSpecFile_rule(t *testing.T) {
+	// Given a top-level describe "Math" containing the nested describe "Numbers subtracted"
+	specPath := "testdata/rule.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the nested describe becomes a rule of the feature
+	assertDocuments(t, docs, expectedRule)
+}
+
+func TestParseSpecFile_rule_it(t *testing.T) {
+	// Given a top-level describe "Math" containing the nested describe "Numbers subtracted" (using "it" instead of "test")
+	specPath := "testdata/rule_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the nested describe becomes a rule of the feature
+	assertDocuments(t, docs, expectedRule)
+}
+
+func TestParseSpecFile_rule_tags(t *testing.T) {
+	// Given a nested describe with the tag "NumbersAdded"
+	specPath := "testdata/rule_tags.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the tag is placed on the rule and not on the feature
+	assertDocuments(t, docs, expectedRuleTags)
+}
+
+func TestParseSpecFile_rule_tags_it(t *testing.T) {
+	// Given a nested describe with the tag "NumbersAdded" (using "it" instead of "test")
+	specPath := "testdata/rule_tags_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the tag is placed on the rule and not on the feature
+	assertDocuments(t, docs, expectedRuleTags)
+}
+
+func TestParseSpecFile_scenario_tags(t *testing.T) {
+	// Given a test with the tag "Smoke"
+	specPath := "testdata/scenario_tags.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the tag is placed on the scenario
+	assertDocuments(t, docs, expectedScenarioTags)
+}
+
+func TestParseSpecFile_scenario_tags_it(t *testing.T) {
+	// Given a test with the tag "Smoke" (using "it" instead of "test")
+	specPath := "testdata/scenario_tags_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the tag is placed on the scenario
+	assertDocuments(t, docs, expectedScenarioTags)
+}
+
+func TestParseSpecFile_tests_and_rules(t *testing.T) {
+	// Given a describe in which a nested describe comes before a directly contained test
+	specPath := "testdata/tests_and_rules.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then a single feature is produced with the scenario placed before the rule
+	assertDocuments(t, docs, expectedTestsAndRules)
+}
+
+func TestParseSpecFile_tests_and_rules_it(t *testing.T) {
+	// Given a describe in which a nested describe comes before a directly contained test (using "it" instead of "test")
+	specPath := "testdata/tests_and_rules_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then a single feature is produced with the scenario placed before the rule
+	assertDocuments(t, docs, expectedTestsAndRules)
+}
+
+func TestParseSpecFile_feature_background(t *testing.T) {
+	// Given a top-level describe with a "beforeEach" containing a "Given" comment and an "afterEach" containing a "Then" comment
+	specPath := "testdata/feature_background.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a feature background step and the "afterEach" comment appears nowhere
+	assertDocuments(t, docs, expectedFeatureBackground)
+}
+
+func TestParseSpecFile_feature_background_it(t *testing.T) {
+	// Given a top-level describe with a "beforeEach" containing a "Given" comment and an "afterEach" containing a "Then" comment (using "it" instead of "test")
+	specPath := "testdata/feature_background_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a feature background step and the "afterEach" comment appears nowhere
+	assertDocuments(t, docs, expectedFeatureBackground)
+}
+
+func TestParseSpecFile_feature_background_all(t *testing.T) {
+	// Given a top-level describe with a "beforeAll" containing a "Given" comment and an "afterAll" containing a "Then" comment
+	specPath := "testdata/feature_background_all.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a feature background step and the "afterAll" comment appears nowhere
+	assertDocuments(t, docs, expectedFeatureBackgroundAll)
+}
+
+func TestParseSpecFile_feature_background_all_it(t *testing.T) {
+	// Given a top-level describe with a "beforeAll" containing a "Given" comment and an "afterAll" containing a "Then" comment (using "it" instead of "test")
+	specPath := "testdata/feature_background_all_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a feature background step and the "afterAll" comment appears nowhere
+	assertDocuments(t, docs, expectedFeatureBackgroundAll)
+}
+
+func TestParseSpecFile_rule_background(t *testing.T) {
+	// Given a nested describe with a "beforeEach" containing a "Given" comment
+	specPath := "testdata/rule_background.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a background step of the rule only
+	assertDocuments(t, docs, expectedRuleBackground)
+}
+
+func TestParseSpecFile_rule_background_it(t *testing.T) {
+	// Given a nested describe with a "beforeEach" containing a "Given" comment (using "it" instead of "test")
+	specPath := "testdata/rule_background_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the "Given" comment becomes a background step of the rule only
+	assertDocuments(t, docs, expectedRuleBackground)
+}
+
+func TestParseSpecFile_file_background(t *testing.T) {
+	// Given a "beforeEach" outside any describe and two top-level describes, one with its own "beforeEach"
+	specPath := "testdata/file_background.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the file-level step is a background step of every feature, before the describe's own steps
+	assertDocuments(t, docs, expectedFileBackground1, expectedFileBackground2)
+}
+
+func TestParseSpecFile_file_background_it(t *testing.T) {
+	// Given a "beforeEach" outside any describe and two top-level describes, one with its own "beforeEach" (using "it" instead of "test")
+	specPath := "testdata/file_background_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the file-level step is a background step of every feature, before the describe's own steps
+	assertDocuments(t, docs, expectedFileBackground1, expectedFileBackground2)
+}
+
+func TestParseSpecFile_modifiers(t *testing.T) {
+	// Given tests and describes using the modifiers ".skip" and ".only"
+	specPath := "testdata/modifiers.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the modifiers are ignored and the calls are mapped like the plain calls
+	assertDocuments(t, docs, expectedModifiers1, expectedModifiers2)
+}
+
+func TestParseSpecFile_modifiers_it(t *testing.T) {
+	// Given tests and describes using the modifiers ".skip" and ".only" (using "it" instead of "test")
+	specPath := "testdata/modifiers_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the modifiers are ignored and the calls are mapped like the plain calls
+	assertDocuments(t, docs, expectedModifiers1, expectedModifiers2)
+}
+
+func TestParseSpecFile_each_and_for(t *testing.T) {
+	// Given tests using "test.each([...])" and "test.for([...])" with a data table
+	specPath := "testdata/each_and_for.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then one scenario per call is produced, named with the raw title
+	assertDocuments(t, docs, expectedEachAndFor)
+}
+
+func TestParseSpecFile_each_and_for_it(t *testing.T) {
+	// Given tests using "test.each([...])" and "test.for([...])" with a data table (using "it" instead of "test")
+	specPath := "testdata/each_and_for_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then one scenario per call is produced, named with the raw title
+	assertDocuments(t, docs, expectedEachAndFor)
+}
+
+func TestParseSpecFile_async_callbacks(t *testing.T) {
+	// Given tests with an async arrow function and an async function as callback
+	specPath := "testdata/async_callbacks.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then both are mapped like synchronous tests
+	assertDocuments(t, docs, expectedAsyncCallbacks)
+}
+
+func TestParseSpecFile_async_callbacks_it(t *testing.T) {
+	// Given tests with an async arrow function and an async function as callback (using "it" instead of "test")
+	specPath := "testdata/async_callbacks_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then both are mapped like synchronous tests
+	assertDocuments(t, docs, expectedAsyncCallbacks)
+}
+
+func TestParseSpecFile_timeout_argument(t *testing.T) {
+	// Given a test with a trailing numeric timeout argument
+	specPath := "testdata/timeout_argument.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the timeout argument is ignored
+	assertDocuments(t, docs, expectedTimeoutArgument)
+}
+
+func TestParseSpecFile_timeout_argument_it(t *testing.T) {
+	// Given a test with a trailing numeric timeout argument (using "it" instead of "test")
+	specPath := "testdata/timeout_argument_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the timeout argument is ignored
+	assertDocuments(t, docs, expectedTimeoutArgument)
+}
+
+func TestParseSpecFile_todo_strict(t *testing.T) {
+	// Given a test.todo call without callback and relaxed mode disabled
+	specPath := "testdata/todo_strict.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then no feature is produced
+	assertDocuments(t, docs)
+}
+
+func TestParseSpecFile_todo_strict_it(t *testing.T) {
+	// Given a test.todo call without callback and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/todo_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then no feature is produced
+	assertDocuments(t, docs)
 }
 
 func TestParseSpecFile_todo_relaxed(t *testing.T) {
-	// Given a test file with a "test.todo" call and no callback
-	specPath := "testdata/todo.test.ts"
+	// Given a test.todo call without callback and relaxed mode enabled
+	specPath := "testdata/todo_relaxed.test.ts"
 	// And relaxed mode is enabled
-	option := withRelaxedOption(true)
 
 	// When the spec file gets parsed
-	docs := mustParseSpecFile(specPath, option)
+	docs := mustParseSpecFile(t, specPath, true)
 
-	// Then one step-less Scenario is produced
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(docs))
-	}
-	doc := docs[0]
-	if len(doc.Feature.Children) != 1 {
-		t.Fatalf("Expected 1 scenario, got %d", len(doc.Feature.Children))
-	}
-	scenario := doc.Feature.Children[0].Scenario
-	if scenario.Name != "calculate square root of negative numbers using imaginary units" {
-		t.Errorf("Unexpected scenario name: '%s'", scenario.Name)
-	}
-	if len(scenario.Steps) != 0 {
-		t.Errorf("Expected 0 steps, got %d", len(scenario.Steps))
-	}
+	// Then a scenario without steps is produced
+	assertDocuments(t, docs, expectedTodoRelaxed)
 }
 
-func TestParseSpecFile_uri_suffix_stripping(t *testing.T) {
-	// Given a ".test.ts" file
-	tsDocs := mustParseSpecFile("testdata/simple.test.ts")
-	// And a ".spec.ts" style fixture is not present, so we verify with the
-	// existing fixture and assert both suffixes are handled by construction
+func TestParseSpecFile_todo_relaxed_it(t *testing.T) {
+	// Given a test.todo call without callback and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/todo_relaxed_it.test.ts"
+	// And relaxed mode is enabled
 
 	// When the spec file gets parsed
-	if len(tsDocs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument, got %d", len(tsDocs))
-	}
+	docs := mustParseSpecFile(t, specPath, true)
 
-	// Then the URI carries no file-extension remnant
-	if strings.Contains(tsDocs[0].Uri, ".test") || strings.Contains(tsDocs[0].Uri, ".ts") {
-		t.Errorf("Expected URI to have no extension remnant, got '%s'", tsDocs[0].Uri)
-	}
+	// Then a scenario without steps is produced
+	assertDocuments(t, docs, expectedTodoRelaxed)
 }
 
-func TestSupportedExtensions_has_supported_extension(t *testing.T) {
-	// Given the eight supported extensions
-	exts := SupportedExtensions()
+func TestParseSpecFile_no_steps_strict(t *testing.T) {
+	// Given a test without any Given/When/Then comment and relaxed mode disabled
+	specPath := "testdata/no_steps_strict.test.ts"
 
-	// When checking a matching file name
-	if !hasSupportedExtensionForTest("Sample.TEST.TS", exts) {
-		t.Errorf("Expected 'Sample.TEST.TS' to match case-insensitively")
-	}
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
 
-	// Then a non-matching file is not considered supported
-	if hasSupportedExtensionForTest("sample.ts", exts) {
-		t.Errorf("Did not expect 'sample.ts' to match")
-	}
+	// Then no feature is produced
+	assertDocuments(t, docs)
 }
 
-func hasSupportedExtensionForTest(name string, exts []string) bool {
-	lower := strings.ToLower(name)
-	for _, ext := range exts {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
-	return false
+func TestParseSpecFile_no_steps_strict_it(t *testing.T) {
+	// Given a test without any Given/When/Then comment and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/no_steps_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then no feature is produced
+	assertDocuments(t, docs)
 }
 
-func TestParseSpecFile_malformed_returns_partial_docs(t *testing.T) {
-	// Given a deliberately malformed spec file
-	specPath := "testdata/malformed.test.ts"
+func TestParseSpecFile_no_steps_relaxed(t *testing.T) {
+	// Given a test without any Given/When/Then comment and relaxed mode enabled
+	specPath := "testdata/no_steps_relaxed.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then a scenario without steps is produced
+	assertDocuments(t, docs, expectedNoStepsRelaxed)
+}
+
+func TestParseSpecFile_no_steps_relaxed_it(t *testing.T) {
+	// Given a test without any Given/When/Then comment and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/no_steps_relaxed_it.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then a scenario without steps is produced
+	assertDocuments(t, docs, expectedNoStepsRelaxed)
+}
+
+func TestParseSpecFile_should_prefix(t *testing.T) {
+	// Given a test whose title starts with "should "
+	specPath := "testdata/should_prefix.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the prefix is stripped from the scenario name
+	assertDocuments(t, docs, expectedShouldPrefix)
+}
+
+func TestParseSpecFile_should_prefix_it(t *testing.T) {
+	// Given a test whose title starts with "should " (using "it" instead of "test")
+	specPath := "testdata/should_prefix_it.test.ts"
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, false)
+
+	// Then the prefix is stripped from the scenario name
+	assertDocuments(t, docs, expectedShouldPrefix)
+}
+
+func TestParseSpecFile_no_enclosing_describe_strict(t *testing.T) {
+	// Given a test without enclosing describe next to a valid describe and relaxed mode disabled
+	specPath := "testdata/no_enclosing_describe_strict.test.ts"
 
 	// When the spec file gets parsed
 	docs, err := ParseSpecFile(specPath, false)
 
-	// Then the documents parsed so far are still returned alongside a non-nil error
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/no_enclosing_describe_strict.test.ts:11: test \"subtracts two numbers\" has no enclosing describe")
+}
+
+func TestParseSpecFile_no_enclosing_describe_strict_it(t *testing.T) {
+	// Given a test without enclosing describe next to a valid describe and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/no_enclosing_describe_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/no_enclosing_describe_strict_it.test.ts:11: test \"subtracts two numbers\" has no enclosing describe")
+}
+
+func TestParseSpecFile_no_enclosing_describe_relaxed(t *testing.T) {
+	// Given a test without enclosing describe next to a valid describe and relaxed mode enabled
+	specPath := "testdata/no_enclosing_describe_relaxed.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the test without enclosing describe is skipped
+	assertDocuments(t, docs, expectedNoEnclosingDescribeRelaxed)
+}
+
+func TestParseSpecFile_no_enclosing_describe_relaxed_it(t *testing.T) {
+	// Given a test without enclosing describe next to a valid describe and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/no_enclosing_describe_relaxed_it.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the test without enclosing describe is skipped
+	assertDocuments(t, docs, expectedNoEnclosingDescribeRelaxed)
+}
+
+func TestParseSpecFile_too_deep_describe_strict(t *testing.T) {
+	// Given a describe nested three levels deep and relaxed mode disabled
+	specPath := "testdata/too_deep_describe_strict.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/too_deep_describe_strict.test.ts:5: describe \"Positive numbers\" is nested more than 2 levels deep")
+}
+
+func TestParseSpecFile_too_deep_describe_strict_it(t *testing.T) {
+	// Given a describe nested three levels deep and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/too_deep_describe_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/too_deep_describe_strict_it.test.ts:5: describe \"Positive numbers\" is nested more than 2 levels deep")
+}
+
+func TestParseSpecFile_too_deep_describe_relaxed(t *testing.T) {
+	// Given a describe nested three levels deep and relaxed mode enabled
+	specPath := "testdata/too_deep_describe_relaxed.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the too deeply nested describe and its content are skipped
+	assertDocuments(t, docs, expectedTooDeepDescribeRelaxed)
+}
+
+func TestParseSpecFile_too_deep_describe_relaxed_it(t *testing.T) {
+	// Given a describe nested three levels deep and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/too_deep_describe_relaxed_it.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the too deeply nested describe and its content are skipped
+	assertDocuments(t, docs, expectedTooDeepDescribeRelaxed)
+}
+
+func TestParseSpecFile_unresolvable_describe_tags_strict(t *testing.T) {
+	// Given a describe whose tags refer to a "let" variable and relaxed mode disabled
+	specPath := "testdata/unresolvable_describe_tags_strict.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/unresolvable_describe_tags_strict.test.ts:13: describe \"Multiplying two numbers\" has tags that cannot be resolved")
+}
+
+func TestParseSpecFile_unresolvable_describe_tags_strict_it(t *testing.T) {
+	// Given a describe whose tags refer to a "let" variable and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/unresolvable_describe_tags_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/unresolvable_describe_tags_strict_it.test.ts:13: describe \"Multiplying two numbers\" has tags that cannot be resolved")
+}
+
+func TestParseSpecFile_unresolvable_describe_tags_relaxed(t *testing.T) {
+	// Given a describe whose tags refer to a "let" variable and relaxed mode enabled
+	specPath := "testdata/unresolvable_describe_tags_relaxed.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the describe carrying the tags is skipped
+	assertDocuments(t, docs, expectedUnresolvableDescribeTagsRelaxed)
+}
+
+func TestParseSpecFile_unresolvable_describe_tags_relaxed_it(t *testing.T) {
+	// Given a describe whose tags refer to a "let" variable and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/unresolvable_describe_tags_relaxed_it.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the describe carrying the tags is skipped
+	assertDocuments(t, docs, expectedUnresolvableDescribeTagsRelaxed)
+}
+
+func TestParseSpecFile_unresolvable_test_tags_strict(t *testing.T) {
+	// Given a test whose tags are computed by a function call and relaxed mode disabled
+	specPath := "testdata/unresolvable_test_tags_strict.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/unresolvable_test_tags_strict.test.ts:4: test \"adds two numbers\" has tags that cannot be resolved")
+}
+
+func TestParseSpecFile_unresolvable_test_tags_strict_it(t *testing.T) {
+	// Given a test whose tags are computed by a function call and relaxed mode disabled (using "it" instead of "test")
+	specPath := "testdata/unresolvable_test_tags_strict_it.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then an error with file, line and reason is returned together with no documents
+	assertViolation(t, docs, err, "testdata/unresolvable_test_tags_strict_it.test.ts:4: test \"adds two numbers\" has tags that cannot be resolved")
+}
+
+func TestParseSpecFile_unresolvable_test_tags_relaxed(t *testing.T) {
+	// Given a test whose tags are computed by a function call and relaxed mode enabled
+	specPath := "testdata/unresolvable_test_tags_relaxed.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the test carrying the tags is skipped
+	assertDocuments(t, docs, expectedUnresolvableTestTagsRelaxed)
+}
+
+func TestParseSpecFile_unresolvable_test_tags_relaxed_it(t *testing.T) {
+	// Given a test whose tags are computed by a function call and relaxed mode enabled (using "it" instead of "test")
+	specPath := "testdata/unresolvable_test_tags_relaxed_it.test.ts"
+	// And relaxed mode is enabled
+
+	// When the spec file gets parsed
+	docs := mustParseSpecFile(t, specPath, true)
+
+	// Then only the test carrying the tags is skipped
+	assertDocuments(t, docs, expectedUnresolvableTestTagsRelaxed)
+}
+
+func TestParseSpecFile_syntax_error(t *testing.T) {
+	// Given a test file with a well-formed describe followed by an unterminated one
+	specPath := "testdata/syntax_error.test.ts"
+
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then the documents parsed so far are returned together with a non-nil error
 	if err == nil {
 		t.Fatalf("Expected a non-nil error for malformed input")
 	}
-	if len(docs) != 1 {
-		t.Fatalf("Expected 1 GherkinDocument to survive the parse error, got %d", len(docs))
-	}
-	if docs[0].Feature.Name != "Well formed part" {
-		t.Errorf("Expected Feature name 'Well formed part', got '%s'", docs[0].Feature.Name)
-	}
+	assertDocuments(t, docs, expectedSyntaxError)
 }
 
-type parseOption func(*parseConfig)
+func TestParseSpecFile_syntax_error_it(t *testing.T) {
+	// Given a test file with a well-formed describe followed by an unterminated one (using "it" instead of "test")
+	specPath := "testdata/syntax_error_it.test.ts"
 
-type parseConfig struct {
-	relaxed bool
+	// When the spec file gets parsed
+	docs, err := ParseSpecFile(specPath, false)
+
+	// Then the documents parsed so far are returned together with a non-nil error
+	if err == nil {
+		t.Fatalf("Expected a non-nil error for malformed input")
+	}
+	assertDocuments(t, docs, expectedSyntaxError)
 }
 
-func withRelaxedOption(relaxed bool) parseOption {
-	return func(c *parseConfig) {
-		c.relaxed = relaxed
-	}
-}
-
-func mustParseSpecFile(path string, opts ...parseOption) []*messages.GherkinDocument {
-	cfg := &parseConfig{relaxed: false}
-	for _, opt := range opts {
-		opt(cfg)
-	}
-
-	docs, err := ParseSpecFile(path, cfg.relaxed)
+// mustParseSpecFile parses the spec file and fails the test on any error.
+func mustParseSpecFile(t *testing.T, path string, relaxed bool) []*messages.GherkinDocument {
+	t.Helper()
+	docs, err := ParseSpecFile(path, relaxed)
 	if err != nil {
-		panic(err)
+		t.Fatalf("Unexpected error: %v", err)
 	}
 	return docs
+}
+
+// assertDocuments checks that exactly the expected feature file texts were
+// rendered, in order.
+func assertDocuments(t *testing.T, docs []*messages.GherkinDocument, expected ...string) {
+	t.Helper()
+	if len(docs) != len(expected) {
+		t.Fatalf("Expected %d GherkinDocuments, got %d", len(expected), len(docs))
+	}
+	for i, doc := range docs {
+		actual := core.RenderFeatureDocument(doc)
+		if actual != expected[i] {
+			t.Errorf("Unexpected feature %d.\nExpected:\n%s\nActual:\n%s", i+1, expected[i], actual)
+		}
+	}
+}
+
+func assertURI(t *testing.T, doc *messages.GherkinDocument, expected string) {
+	t.Helper()
+	if doc.Uri != expected {
+		t.Errorf("Expected URI '%s', got '%s'", expected, doc.Uri)
+	}
+}
+
+// assertViolation checks that parsing failed with the expected error and
+// produced no documents at all.
+func assertViolation(t *testing.T, docs []*messages.GherkinDocument, err error, expected string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("Expected error '%s', got none", expected)
+	}
+	if err.Error() != expected {
+		t.Errorf("Expected error '%s', got '%s'", expected, err.Error())
+	}
+	if len(docs) != 0 {
+		t.Errorf("Expected no GherkinDocuments, got %d", len(docs))
+	}
 }

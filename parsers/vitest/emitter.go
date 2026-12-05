@@ -18,7 +18,6 @@ package vitest
 import (
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	messages "github.com/cucumber/messages/go/v28"
 	"github.com/jmewes/slicer/utils"
@@ -32,156 +31,85 @@ const (
 )
 
 // frame is the intermediate representation shared between the ANTLR-driven
-// visitor (see visitor.go) and the feature-document emitter below. It
-// captures a single describe / it node together with anything that has been
-// discovered inside it while walking the parse tree.
+// visitor (see visitor.go) and the feature-document emitter below. A frame
+// is a describe block: a top-level one becomes a Feature, a nested one a
+// Rule.
 type frame struct {
-	kind       string
-	name       string   // describe or it/test title
-	ancestors  []string // ancestor describe names (for describe frames)
-	scenarios  []*messages.Scenario
+	name       string
+	tags       []*messages.Tag
 	background []*messages.Step
-	children   []*frame // nested describe frames
+	scenarios  []*messages.Scenario
+	rules      []*frame // nested describe frames
 }
 
-// hasTests reports whether the describe frame contains scenarios directly or
-// in any transitively nested describe.
-func hasTests(d *frame) bool {
-	if len(d.scenarios) > 0 {
-		return true
-	}
-	for _, c := range d.children {
-		if hasTests(c) {
-			return true
-		}
-	}
-	return false
-}
+// hasScenarios reports whether the frame directly contains scenarios.
+func (f *frame) hasScenarios() bool { return len(f.scenarios) > 0 }
 
-// emitAll converts the visitor's collected frames into GherkinDocuments. It
-// emits the top-level describes exactly like the Jasmine emitter, and, when
-// the visitor collected top-level (describe-less) scenarios, prepends a
-// synthetic Feature named after the file itself so those scenarios are not
-// dropped.
+// emitAll converts the visitor's top-level describes into GherkinDocuments:
+// one Feature per top-level describe that contains at least one scenario.
 func emitAll(v *specVisitor, path string, docs *[]*messages.GherkinDocument) {
-	for _, d := range v.topLevelDescribes {
-		emitDescribe(d, path, nil, docs)
-	}
-
-	if len(v.rootScenarios) > 0 {
-		rootDoc := buildRootFeatureDoc(v, path)
-		*docs = append([]*messages.GherkinDocument{rootDoc}, *docs...)
+	for _, d := range v.topLevel {
+		if doc := buildFeatureDoc(d, path, v.fileBackground); doc != nil {
+			*docs = append(*docs, doc)
+		}
 	}
 }
 
-// emitDescribe converts a describe frame (and its nested describes) into one
-// or more GherkinDocuments and appends them to docs. The uriAncestors argument
-// contains the describe names that lead to the current frame but were skipped
-// during emission (i.e. their parent describes had no scenarios and were not
-// themselves emitted as Features).
-func emitDescribe(d *frame, path string, uriAncestors []string, docs *[]*messages.GherkinDocument) {
-	var testChildren []*frame
-	for _, c := range d.children {
-		if hasTests(c) {
-			testChildren = append(testChildren, c)
+// buildFeatureDoc builds the GherkinDocument for a top-level describe, or
+// nil if neither it nor its rules contain any scenario. Gherkin requires
+// Feature-level scenarios to precede Rules, so they are emitted first.
+// fileBackground holds the setup steps declared outside any describe; they
+// are prepended to the Feature's Background.
+func buildFeatureDoc(d *frame, path string, fileBackground []*messages.Step) *messages.GherkinDocument {
+	var rules []*frame
+	for _, r := range d.rules {
+		if r.hasScenarios() {
+			rules = append(rules, r)
 		}
 	}
-
-	// Case: describe with no test-bearing children.
-	if len(testChildren) == 0 {
-		if len(d.scenarios) == 0 {
-			return
-		}
-		*docs = append(*docs, buildFeatureDoc(d, path, uriAncestors))
-		return
+	if !d.hasScenarios() && len(rules) == 0 {
+		return nil
 	}
 
-	// Case: describe has scenarios and nested test-bearing describes.
-	// Emit this describe as its own Feature (with just its direct
-	// scenarios), and each test-bearing child as a separate top-level
-	// Feature.
-	if len(d.scenarios) > 0 {
-		*docs = append(*docs, buildFeatureDoc(d, path, uriAncestors))
-		childAncestors := append(append([]string{}, uriAncestors...), d.name)
-		for _, c := range testChildren {
-			emitDescribe(c, path, childAncestors, docs)
-		}
-		return
-	}
-
-	childAncestors := append(append([]string{}, uriAncestors...), d.name)
-	for _, c := range testChildren {
-		emitDescribe(c, path, childAncestors, docs)
-	}
-}
-
-func buildFeatureDoc(d *frame, path string, uriAncestors []string) *messages.GherkinDocument {
 	var children []*messages.FeatureChild
-	if len(d.background) > 0 {
+	var bgSteps []*messages.Step
+	bgSteps = append(bgSteps, fileBackground...)
+	bgSteps = append(bgSteps, d.background...)
+	if len(bgSteps) > 0 {
 		children = append(children, &messages.FeatureChild{
-			Background: &messages.Background{Steps: d.background},
+			Background: &messages.Background{Steps: bgSteps},
 		})
 	}
 	for _, sc := range d.scenarios {
 		children = append(children, &messages.FeatureChild{Scenario: sc})
 	}
-
-	var uriParts []string
-	for _, p := range append(append([]string{}, uriAncestors...), d.name) {
-		uriParts = append(uriParts, utils.ToKebabCase(p))
+	for _, r := range rules {
+		children = append(children, &messages.FeatureChild{Rule: buildRule(r)})
 	}
-	uri := path + "/" + strings.Join(uriParts, "/")
 
-	uri = filepath.ToSlash(uri)
+	uri := filepath.ToSlash(path) + "/" + utils.ToKebabCase(d.name)
 
 	return &messages.GherkinDocument{
 		Uri: normalizeUri(uri),
 		Feature: &messages.Feature{
 			Name:     d.name,
+			Tags:     d.tags,
 			Children: children,
 		},
 	}
 }
 
-// buildRootFeatureDoc builds the synthetic Feature for describe-less files:
-// its name is derived from the file stem (see featureNameFromPath) and its
-// URI is the kebab-cased file path itself, with no extra segment appended.
-func buildRootFeatureDoc(v *specVisitor, path string) *messages.GherkinDocument {
-	var children []*messages.FeatureChild
-	if len(v.rootBackground) > 0 {
-		children = append(children, &messages.FeatureChild{
-			Background: &messages.Background{Steps: v.rootBackground},
+func buildRule(r *frame) *messages.Rule {
+	var children []*messages.RuleChild
+	if len(r.background) > 0 {
+		children = append(children, &messages.RuleChild{
+			Background: &messages.Background{Steps: r.background},
 		})
 	}
-	for _, sc := range v.rootScenarios {
-		children = append(children, &messages.FeatureChild{Scenario: sc})
+	for _, sc := range r.scenarios {
+		children = append(children, &messages.RuleChild{Scenario: sc})
 	}
-
-	uri := normalizeUri(filepath.ToSlash(path))
-
-	return &messages.GherkinDocument{
-		Uri: uri,
-		Feature: &messages.Feature{
-			Name:     featureNameFromPath(path),
-			Children: children,
-		},
-	}
-}
-
-// featureNameFromPath derives an implicit Feature name from a spec file's
-// path: the file stem with its recognized test/spec suffix stripped,
-// `-`/`_` replaced by spaces, and the first rune capitalized.
-func featureNameFromPath(path string) string {
-	base := filepath.Base(path)
-	stem := stripSupportedSuffix(base)
-	stem = strings.ReplaceAll(stem, "-", " ")
-	stem = strings.ReplaceAll(stem, "_", " ")
-	if stem == "" {
-		return stem
-	}
-	r := []rune(stem)
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
+	return &messages.Rule{Name: r.name, Tags: r.tags, Children: children}
 }
 
 // stripSupportedSuffix removes one of the eight supported *.test.* /

@@ -16,6 +16,7 @@
 package vitest
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -32,6 +33,10 @@ func normalizeScenarioTitle(title string) string {
 	return title
 }
 
+// maxDescribeDepth is the deepest supported describe nesting: a top-level
+// describe (Feature) containing nested describes (Rules).
+const maxDescribeDepth = 2
+
 var stepCommentRe = regexp.MustCompile(`(?i)^\s*//\s*(given|when|then|and|but)\s+(.+)$`)
 
 // matchStepComment returns the keyword (e.g. "Given ") and the remainder text
@@ -46,19 +51,33 @@ func matchStepComment(line string) (keyword, text string, ok bool) {
 }
 
 // specVisitor walks the ANTLR parse tree of a Vitest-style spec file and
-// builds a tree of *frame values. Modifier chains (`.skip` / `.only` /
-// `.todo` / `.each` / `.for`) are recognized by the grammar but ignored
-// here: they do not change the mapping to Gherkin. Top-level `test`/`it`
-// calls (with no enclosing `describe`) and top-level `beforeEach`/
-// `beforeAll` calls are collected separately so the emitter can synthesize
-// an implicit root Feature for them.
+// builds a tree of *frame values: one frame per top-level describe (a
+// Feature), with nested describes as child frames (Rules). Modifier chains
+// (`.skip` / `.only` / `.todo` / `.each` / `.for`) are recognized by the
+// grammar but ignored here: they do not change the mapping to Gherkin.
+//
+// Structures that cannot be mapped (a test outside any describe, describes
+// nested more than two levels deep, unresolvable tags) are violations: in
+// strict mode (relaxedMode == false) the first one is recorded in err and
+// the walk stops; in relaxed mode the offending element is skipped.
 type specVisitor struct {
-	tokens            *antlr.CommonTokenStream
-	relaxedMode       bool
-	topLevelDescribes []*frame
-	describeStack     []*frame
-	rootScenarios     []*messages.Scenario
-	rootBackground    []*messages.Step
+	path           string
+	tokens         *antlr.CommonTokenStream
+	tags           *tagResolver
+	relaxedMode    bool
+	topLevel       []*frame
+	describeStack  []*frame
+	fileBackground []*messages.Step
+	err            error
+}
+
+// violation records a structure violation at the given line. In relaxed
+// mode it is silently ignored (the caller skips the offending element).
+func (v *specVisitor) violation(line int, format string, args ...interface{}) {
+	if v.relaxedMode || v.err != nil {
+		return
+	}
+	v.err = fmt.Errorf("%s:%d: %s", v.path, line, fmt.Sprintf(format, args...))
 }
 
 // visitProgram is the entry point: it walks every top-level element of the
@@ -73,7 +92,7 @@ func (v *specVisitor) visitProgram(ctx specantlr.IProgramContext) {
 // and recurses into structural nodes so we discover nested suites regardless
 // of the exact surface syntax.
 func (v *specVisitor) visitElement(el specantlr.IElementContext) {
-	if el == nil {
+	if el == nil || v.err != nil {
 		return
 	}
 	if s := el.Suite(); s != nil {
@@ -104,76 +123,96 @@ func (v *specVisitor) visitSuite(s specantlr.ISuiteContext) {
 		return
 	}
 
-	name, body := extractNameAndBlock(s.AllSuiteArg())
+	name, body, options := analyzeArgs(s.AllSuiteArg())
+	line := s.GetStart().GetLine()
 
 	switch kw {
 	case frameDescribe:
 		if name == "" {
-			// Without a name we cannot build a Feature — still walk the body
-			// so nested suites are discovered.
+			// Without a name we cannot build a Feature or Rule — still walk
+			// the body so nested suites are discovered.
 			if body != nil {
 				v.visitBlock(body)
 			}
 			return
 		}
-		var ancestors []string
-		for _, f := range v.describeStack {
-			ancestors = append(ancestors, f.name)
+		if len(v.describeStack) >= maxDescribeDepth {
+			v.violation(line, "describe %q is nested more than %d levels deep", name, maxDescribeDepth)
+			return
 		}
-		fr := &frame{kind: frameDescribe, name: name, ancestors: ancestors}
+		tags, ok := v.resolveTags(options)
+		if !ok {
+			v.violation(line, "describe %q has tags that cannot be resolved", name)
+			return
+		}
+		fr := &frame{name: name, tags: tags}
+		parent := v.enclosingDescribe()
 		v.describeStack = append(v.describeStack, fr)
 		if body != nil {
 			v.visitBlock(body)
 		}
 		v.describeStack = v.describeStack[:len(v.describeStack)-1]
-
-		if len(ancestors) == 0 {
-			v.topLevelDescribes = append(v.topLevelDescribes, fr)
+		if parent == nil {
+			v.topLevel = append(v.topLevel, fr)
 		} else {
-			parent := v.describeStack[len(v.describeStack)-1]
-			parent.children = append(parent.children, fr)
+			parent.rules = append(parent.rules, fr)
 		}
 
 	case frameIt:
 		if name == "" {
 			return
 		}
+		enclosing := v.enclosingDescribe()
+		if enclosing == nil {
+			v.violation(line, "test %q has no enclosing describe", name)
+			return
+		}
+		tags, ok := v.resolveTags(options)
+		if !ok {
+			v.violation(line, "test %q has tags that cannot be resolved", name)
+			return
+		}
 		steps := v.stepsFromBlock(body)
 		if len(steps) == 0 && !v.relaxed() {
 			return
 		}
-		scenario := &messages.Scenario{
+		enclosing.scenarios = append(enclosing.scenarios, &messages.Scenario{
 			Name:  normalizeScenarioTitle(name),
+			Tags:  tags,
 			Steps: steps,
-		}
-		if enclosing := v.enclosingDescribe(); enclosing != nil {
-			enclosing.scenarios = append(enclosing.scenarios, scenario)
-		} else {
-			v.rootScenarios = append(v.rootScenarios, scenario)
-		}
+		})
 
 	case frameBefore:
-		steps := v.stepsFromBlock(body)
 		var bgSteps []*messages.Step
-		for _, s := range steps {
-			kw := strings.TrimRight(s.Keyword, " ")
+		for _, st := range v.stepsFromBlock(body) {
+			kw := strings.TrimRight(st.Keyword, " ")
 			if strings.EqualFold(kw, "given") || strings.EqualFold(kw, "and") {
-				bgSteps = append(bgSteps, s)
+				bgSteps = append(bgSteps, st)
 			}
 		}
-		if len(bgSteps) > 0 {
-			if enclosing := v.enclosingDescribe(); enclosing != nil {
-				enclosing.background = bgSteps
-			} else {
-				v.rootBackground = bgSteps
-			}
+		if enclosing := v.enclosingDescribe(); enclosing != nil {
+			enclosing.background = append(enclosing.background, bgSteps...)
+		} else {
+			v.fileBackground = append(v.fileBackground, bgSteps...)
 		}
 
 	case frameAfter:
-		// afterEach/afterAll bodies are recognized (so their contents are
-		// not walked for nested suites in a misleading way) but their
-		// steps are discarded — they produce no Gherkin output.
+		// afterEach/afterAll bodies are recognized but their steps are
+		// discarded — they produce no Gherkin output.
 	}
+}
+
+// resolveTags collects the tags of all options objects of a suite call.
+func (v *specVisitor) resolveTags(options []specantlr.IBlockContext) ([]*messages.Tag, bool) {
+	var all []*messages.Tag
+	for _, o := range options {
+		tags, ok := v.tags.tagsFromOptions(o)
+		if !ok {
+			return nil, false
+		}
+		all = append(all, tags...)
+	}
+	return all, true
 }
 
 // relaxed reports whether the caller enabled relaxed mode (scenarios without
@@ -246,11 +285,13 @@ func suiteKind(k specantlr.ISuiteKeywordContext) string {
 	return ""
 }
 
-// extractNameAndBlock returns the first string-literal argument (with quotes
-// stripped) and the first callback block found in the suite's arguments.
-func extractNameAndBlock(args []specantlr.ISuiteArgContext) (string, specantlr.IBlockContext) {
-	var name string
-	var body specantlr.IBlockContext
+// analyzeArgs returns the first string-literal argument (with quotes
+// stripped), the callback body block and the options object blocks of a
+// suite call. A block directly following a comma is an options object
+// (`{ tags: [...] }`); any other block is the callback body (it follows the
+// arrow `=>` or the parameter list of a `function`).
+func analyzeArgs(args []specantlr.ISuiteArgContext) (name string, body specantlr.IBlockContext, options []specantlr.IBlockContext) {
+	afterComma := false
 	for _, a := range args {
 		if a == nil {
 			continue
@@ -260,13 +301,19 @@ func extractNameAndBlock(args []specantlr.ISuiteArgContext) (string, specantlr.I
 				name = stripStringQuotes(s.GetText())
 			}
 		}
-		if body == nil {
-			if b := a.Block(); b != nil {
+		if b := a.Block(); b != nil {
+			if afterComma {
+				options = append(options, b)
+			} else if body == nil {
 				body = b
 			}
 		}
+		afterComma = false
+		if f := a.ArgFillerToken(); f != nil && f.COMMA() != nil {
+			afterComma = true
+		}
 	}
-	return name, body
+	return name, body, options
 }
 
 // stripStringQuotes removes the surrounding quotes (single, double, or

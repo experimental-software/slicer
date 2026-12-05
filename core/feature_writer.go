@@ -60,7 +60,7 @@ func WriteFeatureFiles(docs []*messages.GherkinDocument, targetDir string) error
 			return err
 		}
 
-		if err := os.WriteFile(featurePath, []byte(renderFeatureDocument(doc)), 0o644); err != nil {
+		if err := os.WriteFile(featurePath, []byte(RenderFeatureDocument(doc)), 0o644); err != nil {
 			return err
 		}
 	}
@@ -84,12 +84,16 @@ func featureFilePathPartsFromURI(uri string) (string, string) {
 	return uri[:idx], uri[idx+1:]
 }
 
-func renderFeatureDocument(doc *messages.GherkinDocument) string {
+// RenderFeatureDocument renders a GherkinDocument as the text of a ".feature"
+// file. It supports Feature tags, Backgrounds, Rules (with tags and their own
+// Background) and Scenarios (with tags).
+func RenderFeatureDocument(doc *messages.GherkinDocument) string {
 	if doc == nil || doc.Feature == nil {
 		return ""
 	}
 
 	var b strings.Builder
+	writeTagLine(&b, doc.Feature.Tags, "")
 	b.WriteString("Feature: ")
 	b.WriteString(doc.Feature.Name)
 	b.WriteString("\n")
@@ -98,53 +102,85 @@ func renderFeatureDocument(doc *messages.GherkinDocument) string {
 		if child == nil {
 			continue
 		}
-
 		if child.Background != nil {
-			b.WriteString("\n  Background:\n")
-			for _, step := range child.Background.Steps {
-				if step == nil {
-					continue
-				}
-				b.WriteString("    ")
-				b.WriteString(strings.TrimSpace(step.Keyword))
-				b.WriteString(" ")
-				b.WriteString(step.Text)
-				b.WriteString("\n")
-			}
+			writeBackground(&b, child.Background, "  ")
 		}
-
 		if child.Scenario != nil {
-			if len(child.Scenario.Tags) > 0 {
-				b.WriteString("\n  ")
-				var tagNames []string
-				for _, tag := range child.Scenario.Tags {
-					if tag == nil {
-						continue
-					}
-					tagNames = append(tagNames, tag.Name)
-				}
-				b.WriteString(strings.Join(tagNames, " "))
-				b.WriteString("\n")
-			} else {
-				b.WriteString("\n")
-			}
-			b.WriteString("  Scenario: ")
-			b.WriteString(child.Scenario.Name)
-			b.WriteString("\n")
-			for _, step := range child.Scenario.Steps {
-				if step == nil {
-					continue
-				}
-				b.WriteString("    ")
-				b.WriteString(strings.TrimSpace(step.Keyword))
-				b.WriteString(" ")
-				b.WriteString(step.Text)
-				b.WriteString("\n")
-			}
+			writeScenario(&b, child.Scenario, "  ")
+		}
+		if child.Rule != nil {
+			writeRule(&b, child.Rule, "  ")
 		}
 	}
 
 	b.WriteString("\n")
 
 	return b.String()
+}
+
+func writeRule(b *strings.Builder, rule *messages.Rule, indent string) {
+	b.WriteString("\n")
+	writeTagLine(b, rule.Tags, indent)
+	b.WriteString(indent)
+	b.WriteString("Rule: ")
+	b.WriteString(rule.Name)
+	b.WriteString("\n")
+	for _, child := range rule.Children {
+		if child == nil {
+			continue
+		}
+		if child.Background != nil {
+			writeBackground(b, child.Background, indent+"  ")
+		}
+		if child.Scenario != nil {
+			writeScenario(b, child.Scenario, indent+"  ")
+		}
+	}
+}
+
+func writeBackground(b *strings.Builder, bg *messages.Background, indent string) {
+	b.WriteString("\n")
+	b.WriteString(indent)
+	b.WriteString("Background:\n")
+	writeSteps(b, bg.Steps, indent+"  ")
+}
+
+func writeScenario(b *strings.Builder, sc *messages.Scenario, indent string) {
+	b.WriteString("\n")
+	writeTagLine(b, sc.Tags, indent)
+	b.WriteString(indent)
+	b.WriteString("Scenario: ")
+	b.WriteString(sc.Name)
+	b.WriteString("\n")
+	writeSteps(b, sc.Steps, indent+"  ")
+}
+
+func writeSteps(b *strings.Builder, steps []*messages.Step, indent string) {
+	for _, step := range steps {
+		if step == nil {
+			continue
+		}
+		b.WriteString(indent)
+		b.WriteString(strings.TrimSpace(step.Keyword))
+		b.WriteString(" ")
+		b.WriteString(step.Text)
+		b.WriteString("\n")
+	}
+}
+
+// writeTagLine writes the tags on a single line (nothing if there are none).
+func writeTagLine(b *strings.Builder, tags []*messages.Tag, indent string) {
+	var names []string
+	for _, tag := range tags {
+		if tag == nil {
+			continue
+		}
+		names = append(names, tag.Name)
+	}
+	if len(names) == 0 {
+		return
+	}
+	b.WriteString(indent)
+	b.WriteString(strings.Join(names, " "))
+	b.WriteString("\n")
 }

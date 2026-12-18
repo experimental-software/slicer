@@ -145,7 +145,11 @@ https://github.com/jmewes/slicer/pulls
 
 - [Cucumber](https://cucumber.io/)
 
-**Structured-Prompt-Driven Developmnet (SPDD)**
+**Use cases**
+
+- https://lnkd.in/p/d96kjzXc
+
+**Structured-Prompt-Driven Development (SPDD)**
 
 - [Structured-Prompt-Driven Development (SPDD) | Wei Zhang, Jessie Jie Xia | martinfowler.com](https://martinfowler.com/articles/structured-prompt-driven)
 

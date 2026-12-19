@@ -148,6 +148,8 @@ https://github.com/jmewes/slicer/pulls
 **Use cases**
 
 - https://lnkd.in/p/d96kjzXc
+- [Writing Use Cases for AI](https://leanpub.com/writing-use-cases-for-ai)
+- Spec-Driven Development, the Apress pocket guide, Simon Martinelli
 
 **Structured-Prompt-Driven Development (SPDD)**
 
@@ -161,11 +163,6 @@ https://github.com/jmewes/slicer/pulls
 - [BMAD Method](https://docs.bmad-method.org/)
 - [Spec-Driven Development | addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/blob/main/skills/spec-driven-development/SKILL.md)
 - [dhinojosa/oreilly-spec-driven-development](https://github.com/dhinojosa/oreilly-spec-driven-development/blob/main/AGENTS.md)
-
-**Agentic software development frameworks**
-
-- [adSCAILE](https://www.adesso.de/en/impulse/adscaile/index.jsp)
-- [AI Unified Process (AIUP)](https://unifiedprocess.ai/)
 
 **Annotated Textual Descriptions of Processes (ATDP)**
 

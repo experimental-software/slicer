@@ -149,7 +149,7 @@ https://github.com/jmewes/slicer/pulls
 
 - https://lnkd.in/p/d96kjzXc
 - [Writing Use Cases for AI](https://leanpub.com/writing-use-cases-for-ai)
-- Spec-Driven Development, the Apress pocket guide, Simon Martinelli
+- [Spec-Driven Development, the Apress pocket guide, Simon Martinelli](https://learning.oreilly.com/library/view/spec-driven-development-from/9798868828515/html/680849_1_En_3_Chapter.xhtml#:-:text=Writing%20Clear%20Use%20Cases)
 
 **Structured-Prompt-Driven Development (SPDD)**
 
